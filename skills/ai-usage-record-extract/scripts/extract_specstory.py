@@ -7,14 +7,28 @@ Usage:
   python extract_specstory.py <specstory.md> [--folder NAME] [--repo-root PATH]
 """
 
-from __future__ import print_function
+from __future__ import print_function, unicode_literals
 
 import argparse
+import io
 import json
 import os
 import re
 import shutil
 import sys
+
+
+def dump_json(obj, path):
+    """Write JSON as UTF-8 on both Python 2.7 and 3.
+
+    Python 2's built-in open() has no encoding kwarg and io.open() text
+    streams reject byte strings, so serialize to a unicode string first.
+    """
+    data = json.dumps(obj, ensure_ascii=False, indent=2)
+    if isinstance(data, bytes):  # py2: dumps returns str when all-ascii
+        data = data.decode("utf-8")
+    with io.open(path, "w", encoding="utf-8") as f:
+        f.write(data)
 
 # Harness path prefixes (repo-relative, forward slashes)
 # Covers both Cursor (.cursor/) and Claude Code (.claude/) harness layouts.
@@ -756,7 +770,7 @@ def write_index_stub(out_root, extraction, implicit):
     )
 
     index_path = os.path.join(out_root, "index.md")
-    with open(index_path, "w", encoding="utf-8") as f:
+    with io.open(index_path, "w", encoding="utf-8") as f:
         f.write(content)
     return index_path
 
@@ -772,7 +786,7 @@ def parse_session_time(content):
 
 
 def build_extraction(specstory_path, repo_root, folder_override=None):
-    with open(specstory_path, "r", encoding="utf-8") as f:
+    with io.open(specstory_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     folder = folder_override or folder_from_filename(specstory_path)
@@ -891,14 +905,12 @@ def main():
 
     implicit = collect_implicit_harness(repo_root)
 
-    with open(os.path.join(draft_dir, "implicit-harness.json"), "w", encoding="utf-8") as f:
-        json.dump(implicit, f, ensure_ascii=False, indent=2)
+    dump_json(implicit, os.path.join(draft_dir, "implicit-harness.json"))
 
     index_path = write_index_stub(out_root, extraction, implicit)
     extraction["index_stub_written"] = True
 
-    with open(os.path.join(draft_dir, "extraction.json"), "w", encoding="utf-8") as f:
-        json.dump(extraction, f, ensure_ascii=False, indent=2)
+    dump_json(extraction, os.path.join(draft_dir, "extraction.json"))
 
     print("Output: {0}".format(out_root))
     print("Index stub: {0}".format(index_path))

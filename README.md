@@ -68,7 +68,7 @@ SpecStory 會把你跟 AI 助手的整段對話（含 prompt、思考、工具�
     └── scripts/extract_specstory.py
 ```
 
-`ai-usage-record-extract` 的腳本需要 **Python 3**（Windows 用 `py -3`，Linux/macOS 用 `python3`）。
+`ai-usage-record-extract` 的腳本相容 **Python 2.7 與 3**（Windows 用 `py -3` 或 `python`，Linux/macOS 用 `python3`）。
 
 ---
 

@@ -41,7 +41,7 @@ From repo root:
 py -3 .cursor/skills/ai-usage-record-extract/scripts/extract_specstory.py <specstory-path> [--folder <name>] [--repo-root .]
 ```
 
-Requires **Python 3** (`py -3` on Windows; `python3` on Linux/macOS). Default `python` on this repo may be 2.7.
+Runs on **Python 2.7 or 3** (`py -3` / `python3` / `python`). On Windows prefer `py -3` when available; the script also works under a 2.7-only `python`.
 
 The script:
 
