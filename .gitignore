@@ -1,0 +1,9 @@
+# AI usage records are local-only
+.aiusage/
+
+# SpecStory raw history (per-project, large)
+.specstory/
+
+# Python
+__pycache__/
+*.pyc
