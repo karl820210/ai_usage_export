@@ -79,8 +79,8 @@ EDIT_FILE_LINE = re.compile(
 )
 # Claude Code write/edit tool RESULT text carries the absolute path (Cursor put
 # it in an `Edit file:` summary line; Claude Code does not):
-#   File created successfully at: E:\project\Server\CLAUDE.md (file state ...)
-#   The file E:\project\Server\.claude\skills\x\SKILL.md has been updated successfully.
+#   File created successfully at: <abs-path>\CLAUDE.md (file state ...)
+#   The file <abs-path>\.claude\skills\x\SKILL.md has been updated successfully.
 CLAUDE_CREATE_RESULT = re.compile(
     r"File created successfully at:\s*(.+?)(?:\s*\(file state|\s*$)",
     re.IGNORECASE | re.MULTILINE,
@@ -152,7 +152,36 @@ SHELL_TOOL_NAMES = frozenset({
     "shell",
     "Shell",
     "run_terminal_command",
+    "run_terminal_command_v2",  # Cursor
     "Bash",  # Claude Code
+    "PowerShell",  # Claude Code (Windows)
+    "powershell",
+})
+
+# Read-type tools whose blocks may legitimately reference a skill path. Excludes
+# WebFetch / WebSearch whose body is EXTERNAL document content (a fetched page may
+# quote `.claude/skills/<example>` strings that are NOT skills this session used).
+READ_TOOL_NAMES = frozenset({
+    "Read",            # Claude Code
+    "read_file",
+    "read_file_v2",    # Cursor
+})
+
+# A real skill directory name: a single lowercase slug, no spaces/backticks/punctuation.
+VALID_SKILL_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,60}$")
+
+# Skill-tool load: `<tool-use data-tool-name="Skill">` body carries `skill: `name``.
+SKILL_LOAD_RE = re.compile(
+    r"skill\s*:\s*[`'\"]?([a-z][a-z0-9-]{1,60})[`'\"]?",
+    re.IGNORECASE,
+)
+
+# Skills whose READ marks the end of brainstorming Q&A (spec/design authoring begins).
+CONVERGE_SKILLS = frozenset({
+    "writing-sysdesign",
+    "writing-tasks",
+    "spec-scan",
+    "executing-plans",
 })
 
 TASK_TOOL_NAMES = frozenset({
@@ -161,6 +190,106 @@ TASK_TOOL_NAMES = frozenset({
     "mcp_task",
     "Agent",  # Claude Code subagent dispatch
 })
+
+
+REDACTED = "<REDACTED>"
+PEM_BLOCK = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]{8,}", re.IGNORECASE)
+# Lines mentioning a credential get their quoted/assigned secret-looking values scrubbed.
+SECRET_KEYWORD = re.compile(
+    r"password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
+    r"|client[_-]?secret|private[_-]?key|credential|帳密|密碼|金鑰",
+    re.IGNORECASE,
+)
+# Key=value / key:value where the key names a credential — redact ONLY the bound
+# value (so a sibling field like GtDeviceID on the same dict/log line is untouched).
+KV_SECRET = re.compile(
+    r"(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
+    r"|client[_-]?secret|private[_-]?key)"      # 1: credential key
+    r"([\"'`\s]*[:=][\"'`\s]*)"                  # 2: separator (quotes/space + :/=)
+    r"([^\s\"'`,;{}()\[\]]+)",                   # 3: the value token
+    re.IGNORECASE,
+)
+# Strong password-context words that justify a looser scrub on PROSE lines
+# (e.g. 「帳密（user / pass）」). Deliberately excludes bare "token", which appears
+# in lots of non-secret prose ("bot token 有效", "dev_token field").
+STRONG_SECRET_KEYWORD = re.compile(
+    r"password|passwd|pwd|secret|api[_-]?key|access[_-]?key"
+    r"|client[_-]?secret|private[_-]?key|credential|帳密|密碼|金鑰",
+    re.IGNORECASE,
+)
+
+
+def _is_secretish(tok):
+    """A generated-secret-looking token: mixed letters+digits, length >= 8.
+
+    Excludes plain words (`enabled`, `password`) and pure numbers (version
+    strings, game ids) so legitimate content survives.
+    """
+    if len(tok) < 8:
+        return False
+    has_digit = any(c.isdigit() for c in tok)
+    has_alpha = any(c.isalpha() for c in tok)
+    return has_digit and has_alpha
+
+
+def redact_secrets(text):
+    """Redact passwords / tokens / private keys. Returns (text, count).
+
+    Two precise passes — avoids the over-redaction trap where one credential
+    keyword on a big single-line dict/log (e.g. `dev_token`) nukes every sibling
+    field (`GtDeviceID`, `sys_ver`, `resolution`):
+
+      1. Key-binding: redact ONLY the value bound to a credential key
+         (`password=...`, `'api_key': '...'`) — siblings untouched.
+      2. Loose prose: only when a STRONG password word (password/帳密/密碼/secret…,
+         NOT bare "token") appears on an UNSTRUCTURED line (no `{`, few `:`/`=`),
+         scrub quoted/backtick secret-looking tokens (handles 「帳密（user / pass）」).
+    PEM private-key blocks and Bearer tokens are always scrubbed.
+    """
+    if not text:
+        return text, 0
+    count = [0]
+
+    def _pem(m):
+        count[0] += 1
+        return "-----BEGIN PRIVATE KEY-----\n" + REDACTED + "\n-----END PRIVATE KEY-----"
+
+    text = PEM_BLOCK.sub(_pem, text)
+
+    def _bearer(m):
+        count[0] += 1
+        return m.group(1) + REDACTED
+
+    text = BEARER_RE.sub(_bearer, text)
+
+    def _kv(m):
+        if _is_secretish(m.group(3)):
+            count[0] += 1
+            return m.group(1) + m.group(2) + REDACTED
+        return m.group(0)
+
+    def _quoted(m):
+        if _is_secretish(m.group(2)):
+            count[0] += 1
+            return m.group(1) + REDACTED + m.group(3)
+        return m.group(0)
+
+    out_lines = []
+    for line in text.split("\n"):
+        # Pass 1: key-bound value (precise; safe on structured dict/log lines).
+        line = KV_SECRET.sub(_kv, line)
+        # Pass 2: loose scrub only on unstructured prose with a strong password word.
+        structured = ("{" in line) or ((line.count(":") + line.count("=")) > 2)
+        if not structured and STRONG_SECRET_KEYWORD.search(line):
+            line = re.sub(r'(")([^"]*)(")', _quoted, line)
+            line = re.sub(r"(')([^']*)(')", _quoted, line)
+            line = re.sub(r"(`)([^`]*)(`)", _quoted, line)
+        out_lines.append(line)
+    return "\n".join(out_lines), count[0]
 
 
 def norm_path(path, repo_root):
@@ -176,6 +305,34 @@ def norm_path(path, repo_root):
     if path.startswith("./"):
         path = path[2:]
     return path
+
+
+def harness_rel_from_path(raw):
+    """Return the harness-relative mirror path if a whitelist prefix appears
+    anywhere in `raw`, else None.
+
+    A session may write **absolute paths into its own repo**
+    (e.g. `<abs>\\...\\docs\\superpowers\\specs\\X\\prd.md`,
+    `<abs>\\.claude\\skills\\foo\\SKILL.md`). Relativizing those
+    against this extraction's repo_root yields `../../...` and misses the
+    whitelist entirely. So we match a whitelist prefix as a *path-boundary
+    substring* and mirror from there — independent of where the foreign repo
+    root sits.
+    """
+    if not raw:
+        return None
+    p = raw.strip().strip('"').strip("'").replace("\\", "/")
+    best = None
+    for prefix in HARNESS_PREFIXES:
+        idx = p.find(prefix)
+        if idx == -1:
+            continue
+        if idx != 0 and p[idx - 1] != "/":  # require a path boundary
+            continue
+        rel = p[idx:]
+        if best is None or len(rel) > len(best):
+            best = rel
+    return best
 
 
 def is_harness_path(rel_path):
@@ -331,24 +488,53 @@ def extract_modified_paths(text, repo_root):
         candidates += [m.group(1) for m in CLAUDE_CREATE_RESULT.finditer(block)]
         candidates += [m.group(1) for m in CLAUDE_UPDATE_RESULT.finditer(block)]
         for raw in candidates:
-            rel = norm_path(raw, repo_root)
-            if rel and is_harness_path(rel):
-                paths.add(rel.replace("\\", "/"))
+            rel = harness_rel_from_path(raw)
+            if rel:
+                paths.add(rel)
     return paths
 
 
 def extract_skill_reads(text):
+    """Skills the agent READ — only from genuine read-tool blocks.
+
+    Scans only `READ_TOOL_NAMES` tool-use blocks (never WebFetch/WebSearch, whose
+    body is external page content), and validates the captured name as a real
+    skill slug. Removing the old whole-text fallback stops fetched documentation
+    (e.g. Claude Code's skills docs quoting `.claude/skills/codebase-visualizer`)
+    from being mistaken for skills used this session.
+    """
     skills = set()
     for m in TOOL_USE_BLOCK.finditer(text):
         block = m.group(0)
-        if "read" not in block.lower() and "read_file" not in block.lower():
+        tn = TOOL_NAME_ATTR.search(block)
+        name = tn.group(1) if tn else ""
+        if name not in READ_TOOL_NAMES:
             continue
         for sm in READ_SKILL_PATH.finditer(block):
-            skills.add(sm.group(1))
-    # Catch skill paths in read tool summaries outside stripped tool-use blocks
-    for sm in READ_SKILL_PATH.finditer(text):
-        skills.add(sm.group(1))
+            cand = sm.group(1)
+            if VALID_SKILL_SLUG.match(cand):
+                skills.add(cand)
     return sorted(skills)
+
+
+def extract_skill_loads(text):
+    """Skills loaded via the `Skill` tool (data-tool-name="Skill").
+
+    Claude Code loads a sub-skill mid-turn through the Skill tool, e.g.
+    executing-plans from `/writing-tasks` -> inline execution. The skill-body
+    injection that follows lands in a (discarded) User machinery block, so the
+    Skill tool-use block is the reliable signal.
+    """
+    loads = set()
+    for m in TOOL_USE_BLOCK.finditer(text):
+        block = m.group(0)
+        tn = TOOL_NAME_ATTR.search(block)
+        if not tn or tn.group(1) != "Skill":
+            continue
+        sm = SKILL_LOAD_RE.search(block)
+        if sm and VALID_SKILL_SLUG.match(sm.group(1)):
+            loads.add(sm.group(1))
+    return sorted(loads)
 
 
 def extract_slash_commands(user_text):
@@ -656,8 +842,24 @@ def collect_implicit_harness(repo_root):
     return implicit
 
 
+def redact_file_in_place(path):
+    """Scrub secrets from a copied text snapshot. Returns number of redactions
+    (0 for binary/unreadable files, which are left untouched)."""
+    try:
+        with io.open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except (IOError, OSError, UnicodeDecodeError, ValueError):
+        return 0
+    scrubbed, n = redact_secrets(text)
+    if n:
+        with io.open(path, "w", encoding="utf-8") as f:
+            f.write(scrubbed)
+    return n
+
+
 def copy_harness_snapshots(modified_paths, repo_root, harness_root):
-    """Copy files; expand spec phase dirs to full folder."""
+    """Copy files; expand spec phase dirs to full folder. Snapshots are scrubbed
+    of secrets (passwords/tokens/keys) so harness copies never leak credentials."""
     copy_dirs = set()
     copy_files = set()
 
@@ -693,7 +895,13 @@ def copy_harness_snapshots(modified_paths, repo_root, harness_root):
             shutil.copy2(src, dst)
             copied.append(rel.replace("\\", "/"))
 
-    return sorted(copied)
+    redactions = 0
+    for rel in copied:
+        redactions += redact_file_in_place(
+            os.path.join(harness_root, rel.replace("/", os.sep))
+        )
+
+    return sorted(copied), redactions
 
 
 def format_harness_snapshots_section(copied):
@@ -785,45 +993,69 @@ def parse_session_time(content):
     return None
 
 
-def build_extraction(specstory_path, repo_root, folder_override=None):
-    with io.open(specstory_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    folder = folder_override or folder_from_filename(specstory_path)
+def build_extraction_from_content(content, repo_root=".", folder_override=None,
+                                  source_path=None):
+    """Core extraction over raw SpecStory text (file-free, for tests)."""
+    folder = folder_override or (
+        folder_from_filename(source_path) if source_path else "session"
+    )
     session_time = parse_session_time(content)
-    source_rel = norm_path(specstory_path, repo_root) or specstory_path
+    if source_path:
+        source_rel = norm_path(source_path, repo_root) or source_path
+        source_filename = os.path.basename(source_path)
+    else:
+        source_rel = ""
+        source_filename = ""
 
     all_modified = extract_modified_paths(content, repo_root)
 
     turn_data = []
+    redaction_count = [0]
+
+    def _scrub(s):
+        scrubbed, n = redact_secrets(s)
+        redaction_count[0] += n
+        return scrubbed
+
     brainstorming_active = False
+    grill_active = False
     for turn_num, user_text, agent_blob in split_turns(content):
         thinking = extract_thinking(agent_blob)
         tool_names = extract_tool_names(agent_blob)
         reply = polish_agent_reply(agent_blob)
         slash_cmds = extract_slash_commands(user_text)
-        skill_reads = extract_skill_reads(agent_blob)
+        skill_reads = sorted(
+            set(extract_skill_reads(agent_blob)) | set(extract_skill_loads(agent_blob))
+        )
         subagents = detect_subagents(agent_blob, tool_names)
         turn_modified = sorted(
             p for p in extract_modified_paths(agent_blob, repo_root)
         )
 
+        # Convergence signals that end a Q&A continuation.
+        converges_skill = any(s in CONVERGE_SKILLS for s in skill_reads)
+        write_count = sum(1 for t in tool_names if t in WRITE_TOOL_NAMES)
+        has_harness_mod = bool(turn_modified)
+
         signals = []
         if "/brainstorming" in slash_cmds:
             brainstorming_active = True
-        if brainstorming_active and not slash_cmds:
-            signals.append({
-                "type": "skill",
-                "name": "brainstorming",
-                "via": "continuation",
-            })
+        if "/grill-me" in slash_cmds:
+            grill_active = True
+
+        # Continuation: a follow-up Q&A turn with no new slash command.
+        # brainstorming legitimately authors the PRD as its final act, so it ends
+        # only when a spec/design skill is *read*. grill-me produces no artifact,
+        # so any artifact write or substantial edit batch marks execution = its end.
+        if not slash_cmds:
+            if brainstorming_active and not converges_skill:
+                signals.append({"type": "skill", "name": "brainstorming", "via": "continuation"})
+            elif grill_active and not converges_skill and not has_harness_mod and write_count < 2:
+                signals.append({"type": "skill", "name": "grill-me", "via": "continuation"})
+
         for cmd in slash_cmds:
-            skill_name = cmd.lstrip("/")
-            signals.append({"type": "skill", "name": skill_name, "via": "user-command"})
-        if slash_cmds:
-            other_cmds = [c for c in slash_cmds if c != "/brainstorming"]
-            if other_cmds:
-                brainstorming_active = False
+            signals.append({"type": "skill", "name": cmd.lstrip("/"), "via": "user-command"})
+
         for sk in skill_reads:
             if not any(s.get("name") == sk and s.get("type") == "skill" for s in signals):
                 signals.append({"type": "skill", "name": sk, "via": "read"})
@@ -834,19 +1066,23 @@ def build_extraction(specstory_path, repo_root, folder_override=None):
 
         exec_note = infer_execution_note(thinking, agent_blob, slash_cmds, signals)
 
-        if any(
-            s.get("type") == "skill"
-            and s.get("name") == "writing-tasks"
-            and s.get("via") == "read"
-            for s in signals
-        ):
+        # Update active flags AFTER emitting this turn's continuation.
+        if slash_cmds:
+            if any(c != "/brainstorming" for c in slash_cmds):
+                brainstorming_active = False
+            if any(c != "/grill-me" for c in slash_cmds):
+                grill_active = False
+        if converges_skill:
             brainstorming_active = False
+            grill_active = False
+        if has_harness_mod or write_count >= 2:
+            grill_active = False
 
         turn_data.append({
             "turn": turn_num,
-            "user_text": trim_user_text(user_text),
-            "agent_reply_text": reply,
-            "thinking_text": thinking,
+            "user_text": _scrub(trim_user_text(user_text)),
+            "agent_reply_text": _scrub(reply),
+            "thinking_text": _scrub(thinking),
             "execution_note": exec_note,
             "tool_names": tool_names,
             "tool_chain_hint": summarize_tool_names(tool_names),
@@ -858,7 +1094,7 @@ def build_extraction(specstory_path, repo_root, folder_override=None):
 
     return {
         "source_specstory": source_rel.replace("\\", "/"),
-        "source_filename": os.path.basename(specstory_path),
+        "source_filename": source_filename,
         "session_time": session_time,
         "output_folder": folder,
         "output_path": output_path,
@@ -866,7 +1102,16 @@ def build_extraction(specstory_path, repo_root, folder_override=None):
         "modified_harness_paths": sorted(all_modified),
         "turns": turn_data,
         "harness_index_rows": [],
+        "redactions": redaction_count[0],
     }
+
+
+def build_extraction(specstory_path, repo_root, folder_override=None):
+    with io.open(specstory_path, "r", encoding="utf-8") as f:
+        content = f.read()
+    return build_extraction_from_content(
+        content, repo_root, folder_override, source_path=specstory_path
+    )
 
 
 def main():
@@ -892,12 +1137,13 @@ def main():
     if not os.path.isdir(draft_dir):
         os.makedirs(draft_dir)
 
-    copied = copy_harness_snapshots(
+    copied, snap_redactions = copy_harness_snapshots(
         set(extraction["modified_harness_paths"]),
         repo_root,
         harness_root,
     )
     extraction["harness_snapshots"] = copied
+    extraction["redactions"] = extraction.get("redactions", 0) + snap_redactions
     extraction["harness_index_rows"] = build_harness_index_rows(
         extraction["turns"],
         copied,
@@ -917,6 +1163,14 @@ def main():
     print("Turns: {0}".format(len(extraction["turns"])))
     print("Modified harness paths: {0}".format(len(extraction["modified_harness_paths"])))
     print("Snapshots copied: {0}".format(len(copied)))
+    if extraction.get("redactions"):
+        print(
+            "WARNING: redacted {0} secret(s) (passwords/tokens/keys) from "
+            "conversation text and/or harness snapshots — review output.".format(
+                extraction["redactions"]
+            ),
+            file=sys.stderr,
+        )
     print("Draft: {0}".format(os.path.join(draft_dir, "extraction.json")))
     return 0
 

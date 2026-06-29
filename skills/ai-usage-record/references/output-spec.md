@@ -18,7 +18,7 @@ Both `/ai-usage-record` and `/ai-usage-record-extract` produce the same output l
 
 Default `{folder}` from SpecStory filename:
 
-- With topic slug: `2026-06-17_10-15-36Z-platform-information-retrieval-adjustments.md` → `2026-06-17-platform-information-retrieval-adjustments`
+- With topic slug: `2026-06-17_10-15-36Z-my-feature-topic.md` → `2026-06-17-my-feature-topic`
   - Rule: `{date}-{topic-slug}` — drop the `_HH-MM-SSZ` timestamp segment.
 - No topic slug (common for Claude Code): `2026-06-25_08-53-19Z.md` → `2026-06-25-08-53-19Z`
   - Rule: `{date}-{HH-MM-SSZ}` — keep the time to avoid same-day collisions.
@@ -43,12 +43,12 @@ Override with `--folder <name>` when the user supplies it in the slash command.
 
 Claude Code harness lives under `.claude/` instead of `.cursor/` — the same whitelist applies to `.claude/skills/**`, `.claude/agents/**`, `.claude/commands/**`. Repo-root `CLAUDE.md` and `.claude/settings.json` are **not** harness snapshots (config, not a mechanism).
 
-**Never copy:** application code (`panther/**`, etc.), configs (`settings.json`, `CLAUDE.md`), tests, generated code, `.specstory/`.
+**Never copy:** application code (`src/**`, your app dirs, etc.), configs (`settings.json`, `CLAUDE.md`), tests, generated code, `.specstory/`.
 
 Mirror original paths under `harness/`:
 
 ```
-harness/docs/superpowers/specs/2026-06-17-webgl-bundle-info-md5/prd.md
+harness/docs/superpowers/specs/2026-06-17-example-feature/prd.md
 ```
 
 ## `conversation.md` — Turn structure
@@ -108,7 +108,7 @@ Use the placeholders above when a section would otherwise be empty.
 | Opening lines that set context (e.g.「先讀 brainstorming 技能…」) | Mid-process progress lines (see below) |
 | Slash commands (`/brainstorming`) | Raw tool stdout / file contents from reads |
 | Harness mechanism tags | Duplicate thinking that repeats the reply verbatim |
-| Concrete lists when Agent stated them (e.g. game_id 黑名單) | Vague summaries when specifics exist in source |
+| Concrete lists when Agent stated them (e.g. specific IDs, config values) | Vague summaries when specifics exist in source |
 
 **Agent 回覆** may retain short **reference** code citations (path + line range) and **design-draft** snippets (enum / pseudocode) when they appeared in the original reply. Do not paste full implementation files or session-produced application code.
 
@@ -130,7 +130,7 @@ When both a progress line and a final `## …` section exist, keep from the firs
 Always use a blockquote prefix:
 
 ```markdown
-> **Agent 工具鏈：** 讀取 brainstorming skill → 搜尋 SYS_TYPE / bundle_info_MD5 → 讀取 BundleInfoManager、Login.py、SystemEnum → 整理根因與影響面
+> **Agent 工具鏈：** 讀取 brainstorming skill → 搜尋相關常數／欄位 → 讀取相關模組 → 整理根因與影響面
 ```
 
 Deduplicate consecutive identical tool names when summarizing (e.g. twenty `read_file_v2` →「大量讀檔」).
@@ -146,7 +146,7 @@ Condense `<think>` to 1–2 sentences in 繁體中文. If thinking was in Englis
 ### Harness — subagent & skill rules
 
 - List **every** `subagent: …` detected in that Turn's tool log or thinking (`shell`, `code-reviewer`, `explore`, …).
-- `shell` subagent: mark when `run_terminal_cmd` / shell execution appears, not only when the word "subagent" is in thinking.
+- `shell` subagent: tag `subagent: shell` on **every Turn that runs a terminal command**, regardless of how many or which shell tool. The shell tool name varies by client — all of these count: `Bash`, `PowerShell`, `powershell` (Claude Code), `run_terminal_command_v2`, `run_terminal_cmd`, `shell` (Cursor). Do not skip a Turn just because it only ran PowerShell, or because the word "subagent" never appears in thinking. (A version commonly under-reports this — audit each Turn's tool chain for terminal execution.)
 - **`/subagent-driven-development`:** always list `skill: subagent-driven-development (user)` plus any `subagent: …` actually invoked; if only inline execution occurred, still list the skill and note inline in 思考摘要.
 - **Brainstorming continuation:** If a Turn has no new slash command but continues the same brainstorming / grill-me Q&A flow from an earlier `/brainstorming` Turn, tag `skill: brainstorming (continuation)` in Harness.
 
@@ -156,7 +156,7 @@ Allowed in Agent 回覆 (these are **summaries**, not full code dumps):
 
 - Change tables listing file paths and one-line descriptions
 - Enum / constant snippets ≤ 5 lines from the original reply
-- Bullet lists with concrete values (黑名單 game_id、Mongo host、test counts)
+- Bullet lists with concrete values (specific IDs, host/config values, test counts)
 - Shell command examples for **manual** steps the Agent told the User to run
 
 Not allowed: full new source files, large multi-function implementations, paste of entire edited files.
@@ -187,10 +187,10 @@ For `/ai-usage-record-extract`, the script writes `index.md` with the correct **
 | Mechanism | Type | Turn(s) | Snapshotted |
 |-----------|------|---------|-------------|
 | brainstorming | skill (user + read) | 1, 3 | no |
-| specs/2026-06-17-webgl-bundle-info-md5 | artifact (modified) | 4–8 | yes |
+| specs/2026-06-17-example-feature | artifact (modified) | 4–8 | yes |
 
 ## Harness snapshots
-- `harness/docs/superpowers/specs/2026-06-17-webgl-bundle-info-md5/` — prd.md, sysdesign.md, tasks.md
+- `harness/docs/superpowers/specs/2026-06-17-example-feature/` — prd.md, sysdesign.md, tasks.md
 
 ## Summary
 {2–4 sentences: what the session accomplished, which harness workflows were exercised}
@@ -205,15 +205,16 @@ Record in **Harness** sections and index **used** table:
 - Skills read by Agent (`skill: X (read)`)
 - Subagents launched (`subagent: X`)
 - Modified harness artifacts (`artifact: path (modified)`)
+- **Referenced** harness artifacts — when the User `@`-attaches or the Agent reads an existing spec/skill **without modifying it**, tag `artifact: path (referenced)`. Referenced artifacts are **used but not snapshotted** (only modified ones are copied). E.g. a session that `@`-references a parent Phase's `prd.md` lists it as `(referenced)`.
 - Rules / steering — session-level in index only (implicit harness)
 
-Distinguish **used** vs **snapshotted**: reading a skill is "used" but not snapshotted; editing a spec is both.
+Distinguish **used** vs **snapshotted**: reading a skill is "used" but not snapshotted; editing a spec is both. A `(referenced)` artifact is used, not snapshotted.
 
 Mark skills as `(user + read)` when both slash command and read appear in the session.
 
 Include **all** subagents detected in the session in the index table (e.g. `shell`, `code-reviewer`), not only in individual Turns.
 
-Build the index **Harness used** table by aggregating all Turn Harness sections. For skills used across multiple Turns, list combined Turn ranges (e.g. `brainstorming (user + read)` on `1–2`).
+Build the index **Harness used** table by aggregating all Turn Harness sections. **One row per mechanism** — merge a skill's multiple appearances into a single row with combined vias and a combined Turn range; do **not** emit separate rows for `(user)`, `(read)`, `(continuation)` of the same skill. E.g. `brainstorming` invoked at Turn 1 and continued through Turn 3 is one row: `brainstorming | skill (user + read + continuation) | 1–3`, never split into `1` + `2, 3`.
 
 ### Markdown formatting
 

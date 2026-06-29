@@ -28,8 +28,8 @@ Produce local AI usage records for reviewing how harness mechanisms (skills, rul
 **Examples:**
 
 ```
-/ai-usage-record @.specstory/history/2026-06-17_10-15-36Z-platform-information-retrieval-adjustments.md
-/ai-usage-record .specstory/history/2026-06-17_10-15-36Z-platform-information-retrieval-adjustments.md --folder 2026-06-17-webgl-bundle-info-md5
+/ai-usage-record @.specstory/history/2026-06-17_10-15-36Z-my-feature-topic.md
+/ai-usage-record .specstory/history/2026-06-17_10-15-36Z-my-feature-topic.md --folder 2026-06-17-example-feature
 ```
 
 Parse `--folder` if present; otherwise derive folder name per output spec.
@@ -44,7 +44,7 @@ Read and follow: [references/output-spec.md](references/output-spec.md)
 2. **Count logical User turns** — see "Parsing SpecStory". For **Cursor** each `_**User**_` is one turn. For **Claude Code** collapse machinery: one logical turn per genuine free-text prompt or per custom-skill `/cmd` invocation; built-in commands (`/model`, `/clear`, `/resume`, …), local-command output/caveat, skill-body injection, `## Context Usage` reports, and auto-compact "session continued" summaries are **not** turns. This logical count is the required Turn count for `conversation.md`.
 3. **Read SpecStory** — read the full `.specstory/history/*.md` file.
 4. **Derive output folder** — `.aiusage/{folder}/` from `--folder` or default rule.
-   - **Critical:** `index.md` → **Output folder** must be the **exact** path created, e.g. `.aiusage/2026-06-17-platform-information-retrieval-adjustments_A4/` when `--folder` includes `_A4`. Never substitute the default slug derived from the SpecStory filename.
+   - **Critical:** `index.md` → **Output folder** must be the **exact** path created, e.g. `.aiusage/2026-06-17-my-feature-topic_A4/` when `--folder` includes `_A4`. Never substitute the default slug derived from the SpecStory filename.
    - Do not create `_draft/`.
 5. **Identify modified harness files** — from write/edit tool uses. Cursor: `edit_file_v2` / `StrReplace` with an `Edit file: <path>` summary. Claude Code: `Write` / `Edit` / `MultiEdit`, where the **path is in the tool result text** (`File created successfully at: <path>` or `The file <path> has been updated successfully`), not the summary. Keep only whitelist paths (see output spec — includes both `.cursor/**` and `.claude/**` harness layouts). For spec phase folders, copy the entire folder when any file was modified.
 6. **Copy harness snapshots** — mirror paths under `harness/`. Skip read-only harness files.
@@ -65,7 +65,7 @@ After assembling each Turn's Agent 回覆:
 
 1. **Keep** the first contextual opener (e.g.「先讀 brainstorming 技能…」).
 2. **Remove** mid-process lines listed in output spec (`正在…`, `Timed out`, subagent setup one-liners superseded by final `##` sections).
-3. **Preserve** concrete details from the source (黑名單 game_id、測試結果、檔案路徑) — do not vague them away.
+3. **Preserve** concrete details from the source (specific IDs, test results, file paths) — do not vague them away.
 4. **Retain** design-draft code blocks that were in the original Agent reply to User (enum snippets, pseudocode).
 
 ## Parsing SpecStory
@@ -109,7 +109,7 @@ Marker is `_**User (YYYY-MM-DD HH-MM-SSZ)**_` — the regex must allow the paren
 
 ## What NOT to include
 
-- Agent-generated application code (panther/, client code, scripts)
+- Agent-generated application code (app source dirs, client code, scripts)
 - Raw tool parameters, grep output, file read contents
 - Harness files that were only read, not modified
 

@@ -70,6 +70,28 @@ SpecStory 會把你跟 AI 助手的整段對話（含 prompt、思考、工具�
 
 `ai-usage-record-extract` 的腳本相容 **Python 2.7 與 3**（Windows 用 `py -3` 或 `python`，Linux/macOS 用 `python3`）。
 
+### 安裝到「全域」技能目錄（一鍵腳本）
+
+若想讓**所有專案**都能用這兩個技能，可裝到編輯器的全域 skills 目錄（Claude Code: `~/.claude/skills/`、Cursor: `~/.cursor/skills/`）。本 repo 提供安裝腳本，會一次安裝兩個技能（兩者互相以相對路徑引用，必須同處），並自動排除 `__pycache__` / `*.pyc`：
+
+```powershell
+# Windows (PowerShell)
+.\install.ps1                 # 安裝到 Claude Code 與 Cursor
+.\install.ps1 -Target claude  # 只裝 Claude Code
+.\install.ps1 -Force          # 覆寫既有
+.\install.ps1 -Uninstall      # 移除
+```
+
+```bash
+# Linux / macOS
+./install.sh                  # 安裝到 Claude Code 與 Cursor
+./install.sh --target cursor  # 只裝 Cursor
+./install.sh --force          # 覆寫既有
+./install.sh --uninstall      # 移除
+```
+
+> 未加 `-Force` / `--force` 時，遇到已存在的同名技能會略過，不會覆寫。安裝後重開 session 即可使用。
+
 ---
 
 ## 使用方法

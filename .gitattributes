@@ -1,0 +1,4 @@
+# Shell scripts and git hooks MUST stay LF — CRLF breaks the `#!/usr/bin/env sh`
+# shebang and `\r` in the body when run via Git Bash on Windows.
+*.sh text eol=lf
+scripts/hooks/* text eol=lf
